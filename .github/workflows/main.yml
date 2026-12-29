@@ -68,7 +68,6 @@ jobs:
                   for m in re.findall(r'(?:applicationId|namespace)\s*=?\s*["\']([^"\']+)["\']', txt):
                       pkgs.add(m.strip())
 
-          # Also check merged/debug manifest if present
           manifest = "app/src/main/AndroidManifest.xml"
           if os.path.isfile(manifest):
               txt = open(manifest, "r", encoding="utf-8", errors="ignore").read()
@@ -114,6 +113,10 @@ jobs:
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ ! -f "./debug.keystore" ]; then
+            cp "$HOME/.android/debug.keystore" ./debug.keystore
           fi
 
       - name: Set up JDK 17
