@@ -17,9 +17,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
       - name: Extract and prepare project source
         run: |
           set -euo pipefail
+
+          rm -rf extracted build.log
 
           ZIP_PATH=$(find . -maxdepth 2 -iname "*kala-browser*.zip" -type f | head -n 1 || true)
           if [ -z "${ZIP_PATH:-}" ]; then
@@ -28,7 +37,6 @@ jobs:
 
           if [ -n "${ZIP_PATH:-}" ]; then
             echo "Extracting ZIP: $ZIP_PATH"
-            rm -rf extracted
             mkdir -p extracted
             unzip -q "$ZIP_PATH" -d extracted
 
@@ -44,9 +52,9 @@ jobs:
             fi
 
             if command -v rsync >/dev/null 2>&1; then
-              rsync -a --exclude='.git' --exclude='.github' --exclude='extracted' "$SRC_DIR/" ./
+              rsync -a --delete --exclude='.git' --exclude='.github' --exclude='extracted' "$SRC_DIR/" ./
             else
-              cp -r "$SRC_DIR"/. ./
+              cp -rf "$SRC_DIR"/. ./
             fi
           fi
 
@@ -93,25 +101,22 @@ jobs:
           EOF
           fi
 
-          if [ ! -f "debug.keystore" ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
+          # Ensure standard ~/.android/debug.keystore exists for debug signing
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: 'gradle'
-
       - name: Accept Android SDK Licenses
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
-          yes | sdkmanager --licenses --sdk_root="$SDK_ROOT" >/dev/null || true
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses --sdk_root="$SDK_ROOT" >/dev/null || true
+          fi
 
       - name: Build Debug APK
         run: |
@@ -124,18 +129,29 @@ jobs:
           if [ $EXIT_CODE -ne 0 ]; then
             echo "=== MAIN ERRORS ==="
             grep -E "FAILURE:|Caused by:|Execution failed|e: |error:|A problem occurred" build.log | head -n 40 || true
-            echo "=== LAST 40 LINES ==="
-            tail -n 40 build.log
+            echo "=== LAST 60 LINES ==="
+            tail -n 60 build.log
             exit $EXIT_CODE
           fi
 
           echo "--- Generated APKs ---"
-          find . -path "*/build/outputs/apk/*.apk" -o -path "*/build/outputs/apk/*/*.apk"
+          find app/build/outputs/apk -type f -name "*.apk"
 
       - name: Upload APK artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kala-browser-debug-apk
-          path: "**/build/outputs/apk/**/*.apk"
-          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/**/*.apk
+          if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
